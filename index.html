@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Práctica de Habla - Español con Base de Datos</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Firebase SDK Setup -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, orderBy } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
+
+        // Configuración de Firebase
+        const firebaseConfig = JSON.parse(window.__firebase_config || '{}');
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        const appId = window.__app_id || 'practica-habla';
+
+        window.db = db;
+        window.auth = auth;
+        window.appId = appId;
+        window.fStore = { collection, addDoc, onSnapshot, query, orderBy };
+        window.fAuth = { signInAnonymously, signInWithCustomToken, onAuthStateChanged };
+    </script>
+
+    <style>
+        .audio-bars { display: flex; align-items: center; justify-content: center; gap: 3px; height: 30px; }
+        .bar { width: 4px; background-color: #cbd5e1; border-radius: 2px; height: 5px; transition: height 0.1s ease; }
+        .recording .bar { background-color: #3b82f6; animation: bounce 0.5s infinite ease-in-out; }
+        .recording .bar:nth-child(n) { animation-delay: calc(0.1s * var(--i)); }
+        @keyframes bounce { 0%, 100% { height: 5px; } 50% { height: 25px; } }
+        /* Estilo para asegurar que el contenido sea visible en contenedores pequeños */
+        body { min-height: 100vh; display: flex; flex-direction: column; }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans text-gray-800">
+
+    <header class="bg-white border-b p-4 flex justify-between items-center shadow-sm">
+        <h1 class="font-bold text-gray-700 flex items-center gap-2">
+            <i class="fas fa-language text-blue-500"></i> Práctica Oral
+        </h1>
+        <div id="userBadge" class="text-[10px] bg-gray-100 px-2 py-1 rounded font-mono text-gray-400">Conectando...</div>
+    </header>
+
+    <main class="flex-grow flex flex-col lg:flex-row max-w-7xl mx-auto w-full p-4 md:p-8 gap-8">
+        
+        <!-- COLUMNA IZQUIERDA: Elena y el Escenario -->
+        <div class="w-full lg:w-1/3 flex flex-col gap-6">
+            <div class="rounded-xl overflow-hidden shadow-md border border-gray-200 bg-white">
+                <img src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80" 
+                     alt="[Amigos comiendo en un restaurante]" 
+                     class="w-full h-48 object-cover">
+                <div class="p-4">
+                    <h2 class="font-bold text-gray-800 italic">Conversación con Elena</h2>
+                    <p class="text-sm text-gray-600">Elena quiere saber sobre restaurantes locales.</p>
+                </div>
+            </div>
+
+            <div class="bg-blue-50 p-4 rounded-xl border border-blue-100">
+                <h3 class="font-bold text-blue-800 text-sm mb-2">Instrucciones de Elena:</h3>
+                <ul class="text-xs space-y-2 text-blue-700">
+                    <li>• Describe 2 lugares favoritos.</li>
+                    <li>• Recomienda platos fuertes y postres.</li>
+                    <li>• Comparte una historia especial.</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- COLUMNA CENTRAL: Grabación -->
+        <div class="w-full lg:w-1/3 bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+            <h2 class="text-xl font-bold text-gray-800 mb-4">Tu Respuesta</h2>
+            
+            <div class="bg-gray-50 p-6 rounded-xl border mb-6">
+                <div class="flex justify-between items-center mb-6">
+                    <span id="timerDisplay" class="font-mono text-xl text-gray-600">0:00 / 3:00</span>
+                    <div id="visualizer" class="audio-bars">
+                        <div class="bar" style="--i:1"></div><div class="bar" style="--i:2"></div><div class="bar" style="--i:3"></div>
+                        <div class="bar" style="--i:4"></div><div class="bar" style="--i:5"></div><div class="bar" style="--i:6"></div>
+                    </div>
+                </div>
+
+                <div class="flex flex-col gap-4 items-center">
+                    <button id="btnRecord" class="w-full py-3 bg-white border-2 border-red-500 text-red-600 font-bold rounded-lg hover:bg-red-50 transition-colors flex items-center justify-center gap-2">
+                        <i class="fas fa-microphone"></i> Empezar a Grabar
+                    </button>
+                    
+                    <button id="btnStop" disabled class="hidden w-full py-3 bg-gray-800 text-white font-bold rounded-lg flex items-center justify-center gap-2">
+                        <i class="fas fa-stop"></i> Finalizar Intento
+                    </button>
+
+                    <button id="btnSave" disabled class="hidden w-full py-3 bg-blue-600 text-white font-bold rounded-lg flex items-center justify-center gap-2 shadow-lg">
+                        <i class="fas fa-cloud-upload-alt"></i> Guardar en la Nube
+                    </button>
+                </div>
+                
+                <p id="statusMsg" class="text-center text-xs text-gray-400 mt-4 italic">Haz clic para comenzar</p>
+                <audio id="audioPlayback" class="hidden mt-4 w-full" controls></audio>
+            </div>
+        </div>
+
+        <!-- COLUMNA DERECHA: Historial de la Base de Datos -->
+        <div class="w-full lg:w-1/3 flex flex-col gap-4">
+            <h2 class="text-lg font-bold text-gray-700 flex items-center gap-2">
+                <i class="fas fa-history text-gray-400"></i> Tus Grabaciones Guardadas
+            </h2>
+            <div id="historyList" class="space-y-3 overflow-y-auto max-h-[500px] pr-2">
+                <div class="text-center p-8 text-gray-400 text-sm">Cargando base de datos...</div>
+            </div>
+        </div>
+    </main>
+
+    <footer class="bg-yellow-400 p-4 flex justify-between items-center shadow-inner mt-auto">
+        <span class="font-bold text-xs tracking-widest uppercase">Módulo de Práctica Oral</span>
+        <button id="btnNext" class="bg-blue-700 text-white px-8 py-2 rounded font-bold hover:bg-blue-800 transition-all">
+            SIGUIENTE <i class="fas fa-chevron-right ml-2 text-xs"></i>
+        </button>
+    </footer>
+
+    <script type="module">
+        let mediaRecorder;
+        let audioChunks = [];
+        let startTime;
+        let timerInterval;
+        let finalBlob;
+        let currentUser = null;
+
+        const elements = {
+            btnRecord: document.getElementById('btnRecord'),
+            btnStop: document.getElementById('btnStop'),
+            btnSave: document.getElementById('btnSave'),
+            timer: document.getElementById('timerDisplay'),
+            status: document.getElementById('statusMsg'),
+            visualizer: document.getElementById('visualizer'),
+            history: document.getElementById('historyList'),
+            userBadge: document.getElementById('userBadge'),
+            audio: document.getElementById('audioPlayback')
+        };
+
+        // 1. Autenticación y Carga
+        async function init() {
+            try {
+                // Validación para detectar si estamos en un iframe con restricciones (como Google Sites)
+                if (window.self !== window.top) {
+                    elements.status.textContent = "Nota: Ejecutando en marco. Asegúrate de permitir el micrófono.";
+                }
+
+                if (window.__initial_auth_token) {
+                    await window.fAuth.signInWithCustomToken(window.auth, window.__initial_auth_token);
+                } else {
+                    await window.fAuth.signInAnonymously(window.auth);
+                }
+
+                window.fAuth.onAuthStateChanged(window.auth, (user) => {
+                    if (user) {
+                        currentUser = user;
+                        elements.userBadge.textContent = `UID: ${user.uid.substring(0,6)}`;
+                        elements.status.textContent = "Conectado. Listo para grabar.";
+                        loadData();
+                    }
+                });
+            } catch (e) {
+                console.error("Error Auth:", e);
+                elements.status.textContent = "Error de conexión con la base de datos.";
+            }
+        }
+
+        // 2. Cargar datos de Firestore (Historial)
+        function loadData() {
+            if (!currentUser) return;
+            const { collection, onSnapshot, query, orderBy } = window.fStore;
+            const collectionRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'grabaciones_oral');
+            const q = query(collectionRef, orderBy('timestamp', 'desc'));
+
+            onSnapshot(q, (snapshot) => {
+                elements.history.innerHTML = '';
+                if (snapshot.empty) {
+                    elements.history.innerHTML = '<div class="bg-white p-4 rounded-lg text-center text-gray-400 text-xs">No hay grabaciones guardadas aún.</div>';
+                    return;
+                }
+
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    const date = new Date(data.timestamp).toLocaleString();
+                    const item = document.createElement('div');
+                    item.className = "bg-white p-3 rounded-lg border border-gray-200 shadow-sm flex flex-col gap-2";
+                    item.innerHTML = `
+                        <div class="flex justify-between items-center text-[10px] text-gray-400">
+                            <span class="font-bold text-blue-500 uppercase">Grabación</span>
+                            <span>${date}</span>
+                        </div>
+                        <audio src="${data.audioUrl}" controls class="h-8 w-full"></audio>
+                    `;
+                    elements.history.appendChild(item);
+                });
+            }, (err) => {
+                console.error("Error Firestore:", err);
+                elements.history.innerHTML = `<div class="p-4 text-orange-500 bg-orange-50 rounded text-xs">Error de permisos: ${err.message}</div>`;
+            });
+        }
+
+        // 3. Lógica de Grabación
+        elements.btnRecord.onclick = async () => {
+            try {
+                // Verificar soporte de API
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error("Tu navegador no soporta grabación de audio o estás en un entorno no seguro (HTTP).");
+                }
+
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
+
+                mediaRecorder.ondataavailable = e => {
+                    if (e.data.size > 0) audioChunks.push(e.data);
+                };
+
+                mediaRecorder.onstop = () => {
+                    finalBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                    const audioUrl = URL.createObjectURL(finalBlob);
+                    elements.audio.src = audioUrl;
+                    elements.audio.classList.remove('hidden');
+                    elements.btnSave.disabled = false;
+                    elements.btnSave.classList.remove('hidden');
+                };
+
+                mediaRecorder.start();
+                elements.visualizer.classList.add('recording');
+                elements.btnRecord.classList.add('hidden');
+                elements.btnStop.classList.remove('hidden');
+                elements.btnStop.disabled = false;
+                elements.status.textContent = "Elena te está escuchando...";
+                
+                startTime = Date.now();
+                timerInterval = setInterval(() => {
+                    const sec = Math.floor((Date.now() - startTime) / 1000);
+                    elements.timer.textContent = `${Math.floor(sec/60)}:${(sec%60).toString().padStart(2,'0')} / 3:00`;
+                    if(sec >= 180) stopRecording();
+                }, 1000);
+            } catch (err) {
+                console.error("Mic Error:", err);
+                alert("Error: " + err.message + "\n\nSi estás en Google Sites, intenta abrir la página directamente en una pestaña nueva.");
+            }
+        };
+
+        const stopRecording = () => {
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+                mediaRecorder.stream.getTracks().forEach(t => t.stop());
+                clearInterval(timerInterval);
+                elements.visualizer.classList.remove('recording');
+                elements.btnStop.classList.add('hidden');
+                elements.status.textContent = "¡Muy bien! Revisa tu audio.";
+            }
+        };
+
+        elements.btnStop.onclick = stopRecording;
+
+        // 4. Guardar en Base de Datos
+        elements.btnSave.onclick = async () => {
+            if (!currentUser || !finalBlob) return;
+            
+            elements.btnSave.disabled = true;
+            elements.btnSave.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Guardando...`;
+
+            try {
+                const reader = new FileReader();
+                reader.readAsDataURL(finalBlob);
+                reader.onloadend = async () => {
+                    const base64Audio = reader.result;
+                    const { collection, addDoc } = window.fStore;
+                    
+                    await addDoc(collection(window.db, 'artifacts', window.appId, 'public', 'data', 'grabaciones_oral'), {
+                        userId: currentUser.uid,
+                        audioUrl: base64Audio,
+                        timestamp: Date.now()
+                    });
+
+                    elements.status.textContent = "¡Guardado con éxito!";
+                    resetUI();
+                };
+            } catch (e) {
+                console.error("Save Error:", e);
+                alert("Error al guardar: " + e.message);
+                elements.btnSave.disabled = false;
+                elements.btnSave.innerHTML = `<i class="fas fa-cloud-upload-alt"></i> Reintentar`;
+            }
+        };
+
+        function resetUI() {
+            elements.btnRecord.classList.remove('hidden');
+            elements.btnSave.classList.add('hidden');
+            elements.audio.classList.add('hidden');
+            elements.timer.textContent = "0:00 / 3:00";
+            elements.btnSave.innerHTML = `<i class="fas fa-cloud-upload-alt"></i> Guardar en la Nube`;
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
